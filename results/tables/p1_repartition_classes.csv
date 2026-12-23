@@ -1,0 +1,4 @@
+split,n,n_>50K,proportion_>50K
+train,34153,8177,0.2394
+validation,7318,1752,0.2394
+test,7319,1752,0.2394
