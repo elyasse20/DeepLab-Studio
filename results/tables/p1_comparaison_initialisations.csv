@@ -1,0 +1,6 @@
+initialisation,std_logits_init,best_epoch,epochs_run,best_val_loss,best_val_acc,best_val_f1,fc1_std_lignes_apres,fc1_rang_apres,temps_s
+constante_0,0.0,19,24,0.5504,0.7606,0.0,0.0,0,12.9
+constante_0.1,20.9561,25,25,0.3719,0.8453,0.646,0.0,1,12.42
+gaussienne_1.0,86.4982,25,25,1.0705,0.8045,0.5829,0.828368,91,12.36
+gaussienne_0.01,0.0001,24,25,0.3124,0.853,0.6633,0.049136,91,15.74
+xavier_uniform,0.2196,13,18,0.3093,0.856,0.6733,0.074798,91,11.4
