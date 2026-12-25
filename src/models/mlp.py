@@ -92,7 +92,9 @@ def summarize_parameters(model: nn.Module) -> pd.DataFrame:
             "dtype": str(param.dtype).replace("torch.", ""),
             "device": str(param.device),
             "moyenne": round(float(param.detach().mean()), 5),
-            "ecart_type": round(float(param.detach().std()), 5),
+            "ecart_type": (
+                0.0 if param.numel() <= 1 else round(float(param.detach().std()), 5)
+            ),
         })
     return pd.DataFrame(rows)
 
