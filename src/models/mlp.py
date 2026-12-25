@@ -104,3 +104,47 @@ def count_parameters(model: nn.Module) -> tuple[int, int]:
     total = sum(p.numel() for p in model.parameters())
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     return total, trainable
+
+
+def init_weights(model: nn.Module, strategy: str) -> None:
+    """Initialise les couches nn.Linear d'un modèle selon la stratégie demandée.
+
+    Stratégies supportées :
+    - 'constante_0'     : W = 0.0, b = 0.0 (symétrie morte : gradients nuls sur les couches cachées)
+    - 'constante_0.1'   : W = 0.1, b = 0.0 (symétrie active : poids non nuls mais lignes identiques)
+    - 'gaussienne_1.0'  : W ~ N(0, 1^2), b = 0.0 (variance trop élevée -> logits extrêmes)
+    - 'gaussienne_0.01' : W ~ N(0, 0.01^2), b = 0.0 (petite variance -> brise la symétrie)
+    - 'xavier_uniform'  : W ~ U(-sqrt(6/(d_in+d_out)), +sqrt(6/(d_in+d_out))), b = 0.0
+    """
+    for m in model.modules():
+        if not isinstance(m, nn.Linear):
+            continue
+        if strategy == "constante_0":
+            nn.init.constant_(m.weight, 0.0)
+        elif strategy == "constante_0.1":
+            nn.init.constant_(m.weight, 0.1)
+        elif strategy == "gaussienne_1.0":
+            nn.init.normal_(m.weight, mean=0.0, std=1.0)
+        elif strategy == "gaussienne_0.01":
+            nn.init.normal_(m.weight, mean=0.0, std=0.01)
+        elif strategy == "xavier_uniform":
+            nn.init.xavier_uniform_(m.weight)
+        else:
+            raise ValueError(f"Stratégie d'initialisation inconnue : {strategy}")
+        if m.bias is not None:
+            nn.init.zeros_(m.bias)
+
+
+def measure_layer_symmetry(weight: torch.Tensor) -> dict[str, float | int]:
+    """Quantifie la brisure de symétrie entre les neurones d'une couche Linear.
+
+    Pour W de forme (d_out, d_in) :
+    - inter_row_std : moyenne sur les colonnes de l'écart-type entre lignes (neurones).
+      Vaut strictement 0.0 si tous les neurones ont exactement les mêmes poids.
+    - rank : rang numérique de la matrice W (<= 1 si toutes les lignes sont identiques).
+    """
+    w = weight.detach().cpu().float()
+    inter_row_std = float(w.std(dim=0, unbiased=False).mean().item())
+    rank = int(torch.linalg.matrix_rank(w, atol=1e-5).item())
+    return {"inter_row_std": round(inter_row_std, 6), "rank": rank}
+
