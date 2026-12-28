@@ -117,3 +117,125 @@ def plot_binary_evaluation(
         Path(save_path).parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(save_path, dpi=150)
     plt.show()
+
+
+# --------------------------------------------------------------------------
+# Évaluation multiclasse et visualisation des cartes de caractéristiques (Partie II)
+# --------------------------------------------------------------------------
+def multiclass_metrics(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+) -> dict[str, float]:
+    """Calcule accuracy, precision/recall/F1 macro et F1 weighted."""
+    return {
+        "accuracy": round(float(accuracy_score(y_true, y_pred)), 4),
+        "precision_macro": round(float(precision_score(y_true, y_pred, average="macro", zero_division=0)), 4),
+        "recall_macro": round(float(recall_score(y_true, y_pred, average="macro", zero_division=0)), 4),
+        "f1_macro": round(float(f1_score(y_true, y_pred, average="macro", zero_division=0)), 4),
+        "f1_weighted": round(float(f1_score(y_true, y_pred, average="weighted", zero_division=0)), 4),
+    }
+
+
+def top_confusions(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    class_names: list[str],
+    top_k: int = 8,
+) -> pd.DataFrame:
+    """Retourne les paires (vraie classe, classe prédite) les plus fréquemment confondues."""
+    cm = confusion_matrix(y_true, y_pred)
+    rows = []
+    for i in range(len(class_names)):
+        for j in range(len(class_names)):
+            if i != j and cm[i, j] > 0:
+                rows.append({
+                    "vraie_classe": class_names[i],
+                    "classe_predite": class_names[j],
+                    "nb_erreurs": int(cm[i, j]),
+                    "pct_vraie_classe": round(100.0 * cm[i, j] / cm[i].sum(), 2),
+                })
+    df = pd.DataFrame(rows).sort_values("nb_erreurs", ascending=False).head(top_k)
+    return df.reset_index(drop=True)
+
+
+def plot_multiclass_confusion_matrix(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    class_names: list[str],
+    title: str = "Matrice de confusion — Test EuroSAT",
+    save_path: str | Path | None = None,
+) -> None:
+    """Affiche une matrice de confusion 10x10 normalisée par ligne avec effectifs bruts."""
+    cm = confusion_matrix(y_true, y_pred)
+    cm_norm = cm / np.maximum(cm.sum(axis=1, keepdims=True), 1)
+    n_c = len(class_names)
+
+    fig, ax = plt.subplots(figsize=(9.5, 8.0))
+    im = ax.imshow(cm_norm, cmap="Blues", vmin=0.0, vmax=1.0)
+    ax.set_xticks(range(n_c), class_names, rotation=40, ha="right", fontsize=8.5)
+    ax.set_yticks(range(n_c), class_names, fontsize=8.5)
+    ax.set_xlabel("Classe prédite")
+    ax.set_ylabel("Classe réelle")
+    ax.set_title(title)
+
+    for i in range(n_c):
+        for j in range(n_c):
+            color = "white" if cm_norm[i, j] > 0.5 else "black"
+            ax.text(
+                j, i, f"{cm[i, j]}\n({cm_norm[i, j]:.0%})",
+                ha="center", va="center", color=color, fontsize=7.5,
+            )
+
+    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+    fig.tight_layout()
+    if save_path is not None:
+        Path(save_path).parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(save_path, dpi=150)
+    plt.show()
+
+
+def plot_feature_maps(
+    model,
+    img_tensor: torch.Tensor,
+    img_rgb_np: np.ndarray,
+    class_name: str,
+    device: torch.device,
+    n_maps: int = 8,
+    save_path: str | Path | None = None,
+) -> None:
+    """Visualise l'image RGB d'origine et n_maps cartes de caractéristiques par bloc."""
+    x = img_tensor.unsqueeze(0).to(device)
+    fmaps = model.extract_feature_maps(x)
+    layer_names = ["block1", "block2", "block3", "conv1x1"]
+
+    fig, axes = plt.subplots(len(layer_names), n_maps + 1, figsize=(13.5, 6.2))
+    for r, lname in enumerate(layer_names):
+        fm = fmaps[lname][0].detach().cpu().numpy()   # (C, H, W)
+        # Colonne 0 : image RGB d'entrée (répétée sur la ligne 0, étiquette de couche ailleurs)
+        axes[r, 0].imshow(img_rgb_np)
+        axes[r, 0].set_title(
+            f"Entrée\n({class_name})" if r == 0 else f"{lname}\n{fm.shape}",
+            fontsize=8,
+        )
+        axes[r, 0].axis("off")
+
+        # Sélectionne les n_maps canaux les plus actifs (énergie L2 moyenne la plus élevée)
+        energies = (fm ** 2).mean(axis=(1, 2))
+        top_ch = np.argsort(energies)[::-1][:n_maps]
+
+        for k, ch in enumerate(top_ch):
+            ax = axes[r, k + 1]
+            ax.imshow(fm[ch], cmap="viridis")
+            ax.set_title(f"ch {ch}", fontsize=7.5)
+            ax.axis("off")
+
+    fig.suptitle(
+        f"Hiérarchie des cartes de caractéristiques — {class_name} (canaux les plus actifs par bloc)",
+        fontsize=11,
+    )
+    fig.tight_layout()
+    if save_path is not None:
+        Path(save_path).parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(save_path, dpi=150)
+    plt.show()
+
