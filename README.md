@@ -5,7 +5,7 @@
 | Partie | Données | Modèles | Barème |
 |---|---|---|---|
 | I | Adult Income (UCI/OpenML) | MLP (`nn.Sequential` et classe personnalisée) | 30 pts |
-| II | Fashion-MNIST | Couches manuelles, LeNet, variante améliorée | 35 pts |
+| II | EuroSAT (Sentinel-2, RGB 64×64) | Couches manuelles, LeNet, variante améliorée, MLP image | 35 pts |
 | III | Tatoeba fra-eng | RNN, LSTM, GRU, Seq2Seq (glouton, beam search) | 35 pts |
 
 ## Structure

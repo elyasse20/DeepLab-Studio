@@ -4,8 +4,8 @@
 
 ## 1. Pourquoi un MLP est-il peu adapté aux images ?
 
-Considérons une image Fashion-MNIST de taille $1 \times 28 \times 28$ (784 pixels), ou une image RGB modeste de $3 \times 224 \times 224$ ($150\,528$ valeurs) :
-1. **Explosion paramétrique** : une première couche dense de 512 neurones sur $3 \times 224 \times 224$ exige $150\,528 \times 512 \approx 77\text{ M}$ de paramètres pour une seule couche, entraînant surapprentissage et coût mémoire prohibitif.
+Considérons une image satellite RGB EuroSAT de taille $3 \times 64 \times 64$ ($12\,288$ valeurs), ou une image haute résolution $3 \times 224 \times 224$ ($150\,528$ valeurs) :
+1. **Explosion paramétrique** : une première couche dense de 256 neurones sur EuroSAT ($3 \times 64 \times 64$) exige déjà $12\,288 \times 256 = 3\,145\,728$ poids (plus de $3{,}1\text{ M}$ pour la seule couche 1 !), et $77\text{ M}$ sur $224 \times 224$, entraînant surapprentissage et coût mémoire prohibitif.
 2. **Destruction de la topologie 2D** : l'aplatissement (`flatten`) détruit les relations de voisinage spatial. Un MLP est **invariant par permutation des pixels** : permuter aléatoirement tous les pixels d'une image de manière fixe ne change rien à sa capacité d'apprentissage, alors que le contenu visuel repose précisément sur la corrélation entre pixels voisins.
 3. **Absence d'équivariance par translation** : si un motif (col, manche, semelle) est décalé de quelques pixels, le MLP doit réapprendre des poids distincts à chaque position.
 
@@ -97,7 +97,7 @@ $$
 \text{AvgPool}(X) = \begin{pmatrix} 1{,}00 & 1{,}50 \\ 1{,}00 & 1{,}50 \end{pmatrix}
 $$
 
-### Calcul 3 — Suivi dimensionnel sur Fashion-MNIST ($1 \times 28 \times 28$) pour un CNN de type LeNet
+### Calcul 3 — Suivi dimensionnel sur une entrée LeNet ($1 \times 28 \times 28$, puis adapté à EuroSAT $3 \times 64 \times 64$ en II.3)
 
 | Couche | Paramètres $(k, p, s)$ | Formule $\lfloor(n+2p-k)/s\rfloor+1$ | Tenseur de sortie $(C, H, W)$ | Nb paramètres |
 |---|---|---|---|---|
