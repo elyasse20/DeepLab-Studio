@@ -241,3 +241,151 @@ def train_lm(
             "diverged": True,
         }
     return hist_df, step_norms, summary
+
+
+# --------------------------------------------------------------------------
+# Entraînement et évaluation du système Seq2Seq (FR -> EN)
+# --------------------------------------------------------------------------
+@torch.no_grad()
+def evaluate_seq2seq(
+    model: nn.Module,
+    loader: DataLoader,
+    device: torch.device,
+) -> dict[str, float]:
+    """Évalue la perte CE masquée et la perplexité Seq2Seq (teacher forcing = 1.0)."""
+    model.eval()
+    criterion = nn.CrossEntropyLoss(ignore_index=PAD_IDX, reduction="sum")
+    total_loss = 0.0
+    total_tokens = 0
+
+    for src, src_lens, tgt_in, tgt_out, tgt_mask in loader:
+        src, src_lens = src.to(device), src_lens.to(device)
+        tgt_in, tgt_out, tgt_mask = tgt_in.to(device), tgt_out.to(device), tgt_mask.to(device)
+        logits = model(src, src_lens, tgt_in, teacher_forcing_ratio=1.0)
+        loss = criterion(logits.reshape(-1, logits.size(-1)), tgt_out.reshape(-1))
+        total_loss += loss.item()
+        total_tokens += int(tgt_mask.sum().item())
+
+    avg_loss = total_loss / max(total_tokens, 1)
+    return {"loss": avg_loss, "ppl": math.exp(min(avg_loss, 50.0))}
+
+
+def train_seq2seq(
+    model: nn.Module,
+    train_loader: DataLoader,
+    val_loader: DataLoader,
+    device: torch.device,
+    lr: float = 1e-3,
+    weight_decay: float = 1e-5,
+    max_epochs: int = 25,
+    patience: int = 5,
+    min_delta: float = 1e-3,
+    teacher_forcing_ratio: float = 0.5,
+    grad_clip: float = 1.0,
+    checkpoint_path: str | Path | None = None,
+    model_config: dict | None = None,
+    verbose: bool = True,
+) -> tuple[pd.DataFrame, dict]:
+    """Entraîne un modèle Seq2Seq avec teacher forcing, perte masquée et early stopping."""
+    model.to(device)
+    criterion = nn.CrossEntropyLoss(ignore_index=PAD_IDX)
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
+
+    history: list[dict] = []
+    best_val_loss = float("inf")
+    best_epoch = 0
+    best_state: dict[str, torch.Tensor] | None = None
+    wait = 0
+    t_start = time.perf_counter()
+
+    for epoch in range(1, max_epochs + 1):
+        t0 = time.perf_counter()
+        model.train()
+        running_loss = 0.0
+        total_tokens = 0
+        max_norm = 0.0
+
+        for src, src_lens, tgt_in, tgt_out, tgt_mask in train_loader:
+            src, src_lens = src.to(device), src_lens.to(device)
+            tgt_in, tgt_out, tgt_mask = tgt_in.to(device), tgt_out.to(device), tgt_mask.to(device)
+
+            optimizer.zero_grad()
+            logits = model(src, src_lens, tgt_in, teacher_forcing_ratio=teacher_forcing_ratio)
+            loss = criterion(logits.reshape(-1, logits.size(-1)), tgt_out.reshape(-1))
+            loss.backward()
+            raw_norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip).item())
+            max_norm = max(max_norm, raw_norm)
+            optimizer.step()
+
+            n_tok = int(tgt_mask.sum().item())
+            running_loss += loss.item() * n_tok
+            total_tokens += n_tok
+
+        train_loss = running_loss / max(total_tokens, 1)
+        train_ppl = math.exp(min(train_loss, 50.0))
+        val_m = evaluate_seq2seq(model, val_loader, device)
+        dt = time.perf_counter() - t0
+
+        history.append({
+            "epoch": epoch,
+            "train_loss": train_loss,
+            "train_ppl": train_ppl,
+            "val_loss": val_m["loss"],
+            "val_ppl": val_m["ppl"],
+            "grad_norm_max": max_norm,
+            "time_s": dt,
+        })
+
+        improved = val_m["loss"] < best_val_loss - min_delta
+        if improved:
+            best_val_loss = val_m["loss"]
+            best_epoch = epoch
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            wait = 0
+            if checkpoint_path is not None:
+                save_checkpoint(
+                    model,
+                    checkpoint_path,
+                    metadata={
+                        "best_epoch": best_epoch,
+                        "best_val_loss": round(best_val_loss, 6),
+                        "best_val_ppl": round(val_m["ppl"], 4),
+                        "model_config": model_config or {},
+                    },
+                )
+        else:
+            wait += 1
+
+        if verbose and (epoch == 1 or improved or epoch % 5 == 0 or wait >= patience):
+            mark = " *" if improved else ""
+            print(
+                f"Epoch {epoch:02d}/{max_epochs} | "
+                f"train_loss={train_loss:.4f} (ppl={train_ppl:6.2f}) | "
+                f"val_loss={val_m['loss']:.4f} (ppl={val_m['ppl']:6.2f}) | "
+                f"grad_max={max_norm:.2f} | {dt:.2f}s{mark}"
+            )
+
+        if wait >= patience:
+            if verbose:
+                print(
+                    f"Early stopping à l'époque {epoch} "
+                    f"(best_epoch={best_epoch}, val_loss={best_val_loss:.4f}, val_ppl={math.exp(best_val_loss):.2f})."
+                )
+            break
+
+    total_time = time.perf_counter() - t_start
+    if best_state is not None:
+        model.load_state_dict(best_state)
+        model.to(device)
+
+    hist_df = pd.DataFrame(history)
+    best_row = hist_df.loc[hist_df["epoch"] == best_epoch].iloc[0]
+    summary = {
+        "best_epoch": int(best_epoch),
+        "epochs_run": int(len(hist_df)),
+        "best_val_loss": round(float(best_row["val_loss"]), 4),
+        "best_val_ppl": round(float(best_row["val_ppl"]), 2),
+        "total_time_s": round(total_time, 2),
+    }
+    return hist_df, summary
+
